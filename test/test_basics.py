@@ -87,3 +87,20 @@ def test_sample_texts_check(SAMPLE_TOML_STR):
 
 if __name__ == '__main__':
     raise SystemExit("Attention! Run with pytest")
+
+
+@pytest.mark.parametrize('as_path', [True, False])
+def test_load_path_closes_file(tmp_path, as_path):
+    # load() opens files given by Path or path string; it must close them (no ResourceWarning)
+    import gc
+    import warnings
+    from pathlib import Path
+
+    loom_path = tmp_path / 'p.toml'
+    loom_path.write_text("lang = 'en'\n[hello]\n_ = 'Hello'\n")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter('always', ResourceWarning)
+        loom = wordloom.load(Path(loom_path) if as_path else str(loom_path))
+        gc.collect()
+    assert loom['hello'] == 'Hello'
+    assert not [w for w in caught if issubclass(w.category, ResourceWarning)]

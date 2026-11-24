@@ -138,13 +138,13 @@ def load(fp_or_str, lang='en', preserve_key=False, features=None, base_dir=None)
 
     if isinstance(fp_or_str, Path):
         _detected_base = fp_or_str.parent.resolve()
-        fp_or_str = fp_or_str.open('rb')
+        fp_or_str = io.BytesIO(fp_or_str.read_bytes())  # read & close now; no handle left open
     elif isinstance(fp_or_str, str):
         candidate = Path(fp_or_str)
         if candidate.is_file():
-            # string looks like a file path and the file exists — open it
+            # string looks like a file path and the file exists — read it
             _detected_base = candidate.parent.resolve()
-            fp_or_str = candidate.open('rb')
+            fp_or_str = io.BytesIO(candidate.read_bytes())
         else:
             fp_or_str = io.BytesIO(fp_or_str.encode('utf-8'))
     elif isinstance(fp_or_str, bytes):

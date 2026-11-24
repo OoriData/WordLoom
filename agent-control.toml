@@ -11,5 +11,7 @@ agents = 'AGENTS.md'
 config = 'agent-control.toml'
 
 [managed]
+version = '0.4.1'
 # Skills installed in this repo (updated by oori-seed-repo)
-skills = ['python']
+kinds = ['python', 'python-backend']
+skills = ['python', 'python-backend', 'testing']
