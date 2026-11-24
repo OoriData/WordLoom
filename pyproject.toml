@@ -7,7 +7,7 @@ name = "wordloom"
 dynamic = ["version"]
 description = 'Convention for expressing language text and templates for AI language model-related uses, for example prompt templates. The format is based on TOML, and word looms are meant to be kept in resource directories for use with code invoking LLMs.'
 readme = "README.md"
-requires-python = ">=3.12"
+requires-python = ">=3.14"
 license = "Apache-2.0"
 keywords = ["llm", "prompt", "template", "toml", "i18n", "localization"]
 authors = [
@@ -16,8 +16,8 @@ authors = [
 classifiers = [
     "Development Status :: 4 - Beta",
     "Programming Language :: Python",
-    "Programming Language :: Python :: 3.12",
-    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3 :: Only",
+    "Programming Language :: Python :: 3.14",
     "Programming Language :: Python :: Implementation :: CPython",
     "Programming Language :: Python :: Implementation :: PyPy",
     "Operating System :: OS Independent",
@@ -25,9 +25,7 @@ classifiers = [
     "Topic :: Software Development :: Libraries",
     "Topic :: Text Processing :: Linguistic",
     "Topic :: Utilities",]
-dependencies = [
-    "tomli",  # TOML parsing for Python < 3.11; 3.11+ has tomllib built-in
-]
+dependencies = []  # TOML parsing via stdlib tomllib
 
 [project.optional-dependencies]
 # Extra requirements for project contributors & other developers
@@ -78,7 +76,7 @@ only-include = [
 # the remapping, and dev-mode=false means no install happens at all.
 #
 # We prefer proper installation over dev-mode shortcuts anyway.
-# Use: `uv pip install -U . && pytest test/`
+# Use: `uv pip install --reinstall-package wordloom . && pytest test/`
 [tool.hatch.envs.default]
 dependencies = [
     "coverage[toml]>=6.5",
@@ -101,7 +99,7 @@ cov = [
 ]
 
 [[tool.hatch.envs.all.matrix]]
-python = ["3.12", "3.13"]
+python = ["3.14"]
 
 [tool.hatch.envs.lint]
 detached = true
@@ -127,12 +125,12 @@ all = [
 ]
 
 [tool.black]
-target-version = ["py310"]
+target-version = ["py314"]
 line-length = 120
 skip-string-normalization = true
 
 [tool.ruff]
-target-version = "py310"
+target-version = "py314"
 line-length = 120
 lint.select = ["E", "F"]
 lint.ignore = [

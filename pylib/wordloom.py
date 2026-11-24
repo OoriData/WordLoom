@@ -11,8 +11,9 @@ for AI/LLM applications, with support for multiple languages and metadata.
 '''
 
 import io
-import tomli
+import tomllib
 import warnings
+from collections.abc import Mapping
 from pathlib import Path
 
 
@@ -43,8 +44,9 @@ class language_item(str):
         markers - used to specify values that can be set, with the text value is treated as a template
         file_bindings - resolved file/dir/glob inclusions (populated by the file-inclusion feature)
         '''
-        assert isinstance(value, str)
-        self = super(language_item, cls).__new__(cls, value)
+        if not isinstance(value, str):  # explicit check; asserts vanish under -O
+            raise TypeError(f'language_item value must be str, not {type(value).__name__}')
+        self = super().__new__(cls, value)
         self.lang = deflang  # Default language
         self.meta = meta or {}
         self.markers = markers or {}
@@ -53,7 +55,7 @@ class language_item(str):
         return self
 
     def __repr__(self):
-        return u'T(' + repr(str(self)) + ')'
+        return f'T({str(self)!r})'
 
     def in_lang(self, lang):
         return self.altlang.get(lang)
@@ -149,21 +151,20 @@ def load(fp_or_str, lang='en', preserve_key=False, features=None, base_dir=None)
             fp_or_str = io.BytesIO(fp_or_str.encode('utf-8'))
     elif isinstance(fp_or_str, bytes):
         fp_or_str = io.BytesIO(fp_or_str)
-    elif hasattr(fp_or_str, 'name'):
-        try:
-            _detected_base = Path(fp_or_str.name).parent.resolve()
-        except Exception:
-            pass
+    elif isinstance(name := getattr(fp_or_str, 'name', None), str) and not name.startswith('<'):
+        # Real file handle (not e.g. an fd-opened file with int name, or '<stdin>')
+        _detected_base = Path(name).parent.resolve()
 
     loom_base: Path | None = Path(base_dir).resolve() if base_dir is not None else _detected_base
 
     # --- feature flags ---
-    file_inclusion = False
-    if features is not None:
-        if isinstance(features, set):
-            file_inclusion = 'file-inclusion' in features
-        else:
-            file_inclusion = bool(features.get('file-inclusion', False))
+    # Accept a mapping of flag → bool, or any iterable of flag names (set, frozenset, list, tuple)
+    if features is None:
+        file_inclusion = False
+    elif isinstance(features, Mapping):
+        file_inclusion = bool(features.get('file-inclusion', False))
+    else:
+        file_inclusion = 'file-inclusion' in set(features)
 
     if file_inclusion and loom_base is None:
         raise ValueError(
@@ -176,7 +177,7 @@ def load(fp_or_str, lang='en', preserve_key=False, features=None, base_dir=None)
         from wordloom.ext.file_includes import resolve_file_bindings  # noqa: PLC0415
 
     # Load TOML
-    loom_raw = tomli.load(fp_or_str)
+    loom_raw = tomllib.load(fp_or_str)
     # Select text by language
     # FIXME: Only top level, for now. Presumably we'll want to support scoping
     texts = {}
@@ -186,15 +187,14 @@ def load(fp_or_str, lang='en', preserve_key=False, features=None, base_dir=None)
             # Skip top-level items
             continue
         if 'text' in v:
-            warnings.warn('Deprecated attribute "text". Use "_" instead')
+            warnings.warn('Deprecated attribute "text". Use "_" instead', DeprecationWarning, stacklevel=2)
             text = v['text']
         else:
             text = v.get('_')
-        if text is None: # Skip items without text
+        if text is None:  # Skip items without text
             continue
-        markers = v.get('_m')
         if 'markers' in v:
-            warnings.warn('Deprecated attribute "marker". Use "_m" instead')
+            warnings.warn('Deprecated attribute "markers". Use "_m" instead', DeprecationWarning, stacklevel=2)
             markers = v['markers']
         else:
             markers = v.get('_m')
@@ -204,12 +204,13 @@ def load(fp_or_str, lang='en', preserve_key=False, features=None, base_dir=None)
             if preserve_key:
                 meta['_key'] = k
             fb = resolve_file_bindings(v, loom_base) if file_inclusion else {}
+            item = language_item(text, lang, altlang=altlang, meta=meta, markers=markers, file_bindings=fb)
             if k in texts:
-                warnings.warn(f'Key {k} duplicates an existing item, which will be overwritten')
-            texts[k] = T(text, lang, altlang=altlang, meta=meta, markers=markers, file_bindings=fb)
-            # Also index by literal text
+                warnings.warn(f'Key {k} duplicates an existing item, which will be overwritten', stacklevel=2)
+            texts[k] = item
+            # Also index by literal text (same object; the two entries already shared meta/altlang dicts)
             if text in texts:
-                warnings.warn(
-                    f'Item default language text {text[:20]} duplicates an existing item, which will be overwritten')
-            texts[text] = T(text, lang, altlang=altlang, meta=meta, markers=markers, file_bindings=fb)
+                warnings.warn(f'Item default language text {text[:20]!r} duplicates an existing item, '
+                              'which will be overwritten', stacklevel=2)
+            texts[text] = item
     return texts

@@ -254,3 +254,44 @@ def test_clone_preserves_file_bindings(tmp_path):
 
 if __name__ == '__main__':
     raise SystemExit('Attention! Run with pytest')
+
+
+def test_file_inclusion_oversized_file_raises(tmp_path, monkeypatch):
+    # Explicit file: refs over the size cap raise (dir:/glob: scans skip them silently)
+    from wordloom.ext import file_includes
+    monkeypatch.setattr(file_includes, '_MAX_BYTES', 10)
+    (tmp_path / 'big.txt').write_text('x' * 11, encoding='utf-8')
+    loom_path = _write_loom(tmp_path, '''
+        lang = "en"
+        [item]
+        _ = "{big}"
+        big = "file:big.txt"
+    ''')
+
+    with pytest.raises(ValueError, match='byte limit'):
+        wordloom.load(loom_path, features={'file-inclusion'})
+
+
+def test_non_inclusion_colon_values_left_alone(tmp_path):
+    # Metadata like 'url = "https://..."' has a colon but no inclusion prefix; must not be touched
+    loom_path = _write_loom(tmp_path, '''
+        lang = "en"
+        [item]
+        _ = "hi"
+        url = "https://example.org"
+    ''')
+    loom = wordloom.load(loom_path, features={'file-inclusion'})
+    assert loom['item'].file_bindings == {}
+    assert loom['item'].meta['url'] == 'https://example.org'
+
+
+@pytest.mark.parametrize('features', [frozenset({'file-inclusion'}), ['file-inclusion'], {'file-inclusion': True}])
+def test_features_accepts_any_iterable_or_mapping(tmp_path, features):
+    (tmp_path / 'c.txt').write_text('ctx', encoding='utf-8')
+    loom_path = _write_loom(tmp_path, '''
+        lang = "en"
+        [item]
+        _ = "{c}"
+        c = "file:c.txt"
+    ''')
+    assert wordloom.load(loom_path, features=features)['item'].file_bindings == {'c': 'ctx'}

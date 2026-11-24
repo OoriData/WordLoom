@@ -35,10 +35,8 @@ they could inject instructions into your prompts. Only include files you trust, 
 content before loading.
 '''
 
-from __future__ import annotations
-
+from collections.abc import Callable, Iterable
 from pathlib import Path
-from typing import Iterable
 
 _MAX_BYTES = 2 * 1024 * 1024  # 2 MB — skip silently for dir/glob scans
 
@@ -78,6 +76,14 @@ def _concat_utf8_files(paths: Iterable[Path], *, loom_base: Path, rel_root: Path
     return '\n\n'.join(chunks)
 
 
+def _read_file(path: Path, loom_base: Path) -> str:
+    if not path.is_file():
+        raise FileNotFoundError(f'Not a file: {path}')
+    if (size := path.stat().st_size) > _MAX_BYTES:
+        raise ValueError(f'File exceeds {_MAX_BYTES} byte limit ({size} bytes): {path}')
+    return path.read_text(encoding='utf-8')
+
+
 def _read_dir(dir_path: Path, loom_base: Path) -> str:
     if not dir_path.is_dir():
         raise NotADirectoryError(f'Not a directory: {dir_path}')
@@ -108,35 +114,32 @@ def resolve_file_bindings(table: dict, loom_base: Path) -> dict[str, str]:
     loom_base = loom_base.resolve()
     out: dict[str, str] = {}
     for key, raw in table.items():
-        if not isinstance(key, str) or key.startswith('_') or key == 'lang':
+        if not isinstance(key, str) or key.startswith('_') or key == 'lang' or not isinstance(raw, str):
             continue
-        if not isinstance(raw, str):
+        prefix, sep, rel = raw.partition(':')
+        if not sep or (handler := _HANDLERS.get(prefix)) is None:
+            continue  # ordinary metadata value
+        rel = rel.strip()
+        # is_absolute() alone misses POSIX-rooted paths on Windows ('/etc'), so check the leading slash too
+        if not rel or rel.startswith(('/', '\\')) or Path(rel).is_absolute():
+            raise ValueError(f'{key!r}: {prefix}: path must be relative to the loom directory (and non-empty): {raw!r}')
+        if prefix == 'glob':
+            out[key] = handler(rel, loom_base)  # glob validates its own pattern
             continue
-
-        if raw.startswith('file:'):
-            rel = raw[len('file:'):].strip()
-            if not rel or rel.startswith('/'):
-                raise ValueError(f'{key!r}: file: path must be relative to the loom directory: {raw!r}')
-            target = (loom_base / rel).resolve()
-            if not _under_base(target, loom_base):
-                raise ValueError(f'{key!r}: path escapes the loom directory: {raw!r}')
-            if not target.is_file():
-                raise FileNotFoundError(f'{key!r}: not a file: {target}')
-            out[key] = target.read_text(encoding='utf-8')
-
-        elif raw.startswith('dir:'):
-            rel = raw[len('dir:'):].strip()
-            if not rel or rel.startswith('/'):
-                raise ValueError(f'{key!r}: dir: path must be relative to the loom directory: {raw!r}')
-            target = (loom_base / rel).resolve()
-            if not _under_base(target, loom_base):
-                raise ValueError(f'{key!r}: path escapes the loom directory: {raw!r}')
-            out[key] = _read_dir(target, loom_base=loom_base)
-
-        elif raw.startswith('glob:'):
-            pattern = raw[len('glob:'):].strip()
-            if not pattern or pattern.startswith('/'):
-                raise ValueError(f'{key!r}: glob: pattern must be non-empty and relative: {raw!r}')
-            out[key] = _read_glob(pattern, loom_base=loom_base)
+        target = (loom_base / rel).resolve()
+        if not _under_base(target, loom_base):
+            raise ValueError(f'{key!r}: path escapes the loom directory: {raw!r}')
+        try:
+            out[key] = handler(target, loom_base)
+        except (FileNotFoundError, NotADirectoryError) as e:
+            raise type(e)(f'{key!r}: {e}') from e
 
     return out
+
+
+# Inclusion prefix → resolver
+_HANDLERS: dict[str, Callable[..., str]] = {
+    'file': _read_file,
+    'dir': _read_dir,
+    'glob': _read_glob,
+}

@@ -1,16 +1,24 @@
 name: WordLoom CI
 
+# Safe triggers only: `pull_request` runs fork code with a read-only token and no secrets.
+# Never use `pull_request_target` or `issue_comment` here (see PSF, "De-fanging dangerous triggers", Nov 2026).
 on: [push, pull_request]
+
+permissions:
+  contents: read
 
 jobs:
   test:
     runs-on: ubuntu-latest
     strategy:
       matrix:
-        python-version: ["3.12", "3.13"]
+        python-version: ["3.14"]
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false  # don't leave the token in .git/config for later steps
+
       - name: Set up Python ${{ matrix.python-version }}
         uses: actions/setup-python@v5
         with:
@@ -21,15 +29,15 @@ jobs:
           python -m pip install --upgrade pip
           pip install ruff pytest pytest-mock
           # Install WordLoom itself
-          pip install -U .
+          pip install .
 
       - name: Lint with ruff
         run: |
           # Stop the build if there are Python syntax errors or undefined names
-          ruff check --select=E9,F63,F7,F82 --target-version=py312 .
+          ruff check --select=E9,F63,F7,F82 --target-version=py314 .
           # Run default ruff checks
-          ruff check --target-version=py312 .
+          ruff check --target-version=py314 .
 
       - name: Test with pytest
         run: |
-          pytest test/ -v
+          pytest test/ -v -W error::ResourceWarning

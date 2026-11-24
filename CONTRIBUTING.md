@@ -194,7 +194,7 @@ The repository includes two workflows:
 ### 1. CI Workflow (`.github/workflows/main.yml`)
 
 Runs automatically on every push and pull request. It:
-- Tests on Python 3.12 and 3.13
+- Tests on Python 3.14
 - Runs ruff linting
 - Runs pytest test suite
 

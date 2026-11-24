@@ -104,3 +104,14 @@ def test_load_path_closes_file(tmp_path, as_path):
         gc.collect()
     assert loom['hello'] == 'Hello'
     assert not [w for w in caught if issubclass(w.category, ResourceWarning)]
+
+
+def test_language_item_rejects_non_str():
+    with pytest.raises(TypeError):
+        wordloom.language_item(42, deflang='en')
+
+
+def test_deprecated_keys_warn_as_deprecation():
+    with pytest.warns(DeprecationWarning, match='"_"'):
+        loom = wordloom.load(b"lang = 'en'\n[old]\ntext = 'legacy'\n")
+    assert loom['old'] == 'legacy'
