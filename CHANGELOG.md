@@ -12,6 +12,7 @@ For interim changes not yet earmarked for a particular release, can use this hea
 ### Added
 
 - `language_item.template(**kwargs)` returns a `string.templatelib.Template` (PEP 750), so callers can escape or fence values before joining (#3)
+- `loads(s)` parses TOML content (`str` or `bytes`) and never reads from the filesystem; use it for strings you don't fully control (#3)
 - `legacy-format` feature (deprecated) to keep unrestricted `str.format` placeholders for one release (#3)
 
 ### Changed
@@ -28,6 +29,10 @@ For interim changes not yet earmarked for a particular release, can use this hea
 - Items declaring `_m` are checked at `load()` time: a disallowed placeholder or malformed braces raise `ValueError` naming the item, and an `_m` list that doesn't match the placeholders warns (#3)
 - `load(features=...)` raises `TypeError` for a bare string or other non-collection
 
+### Deprecated
+
+- Passing TOML content to `load()` (a `str` that isn't an existing file, or `bytes`). Use `loads()`. A future release will treat every `str` passed to `load()` as a path (#3)
+
 ### Fixed
 
 - Explicit `file:` inclusions over the 2 MB cap now raise `ValueError`, as documented (previously read in full)
@@ -39,6 +44,7 @@ For interim changes not yet earmarked for a particular release, can use this hea
 
 ### Security
 
+- `load()` reads any string naming an existing file from disk, so untrusted content could redirect it to another file. Use `loads()` for content (#3)
 - Templates can no longer read attributes or module globals of objects passed to `render()` (e.g. `{doc.__init__.__globals__[API_KEY]}`), or force huge allocations with format-spec widths (#3)
 
 ## [0.10.1] - 20260514

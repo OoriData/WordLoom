@@ -12,6 +12,7 @@ pytest test/test_basics.py
 
 import os
 import sys
+import tomllib
 
 import pytest
 
@@ -36,7 +37,7 @@ def SAMPLE_TOML_FP():
     return open(os.path.join(fpath, 'resources/wordloom/sample.toml'), 'rb')
 
 def test_load_fp_vs_str(SAMPLE_TOML_STR, SAMPLE_TOML_FP):
-    loom1 = wordloom.load(SAMPLE_TOML_STR)
+    loom1 = wordloom.loads(SAMPLE_TOML_STR)
     loom2 = wordloom.load(SAMPLE_TOML_FP)
     SAMPLE_TOML_FP.close()
     assert loom1 == loom2
@@ -44,7 +45,7 @@ def test_load_fp_vs_str(SAMPLE_TOML_STR, SAMPLE_TOML_FP):
 
 def test_sample_texts_check(SAMPLE_TOML_STR):
     # print(SAMPLE_TOML)
-    loom = wordloom.load(SAMPLE_TOML_STR)
+    loom = wordloom.loads(SAMPLE_TOML_STR)
     # default language text is also a key
     # We now have more items: i18n examples + general-purpose examples
     # Each item appears twice: once by key, once by text value
@@ -73,11 +74,11 @@ def test_sample_texts_check(SAMPLE_TOML_STR):
     assert 'Bonjour' in greeting.in_lang('fr')
 
     # Default language is English
-    loom1 = wordloom.load(SAMPLE_TOML_STR, lang='en')
+    loom1 = wordloom.loads(SAMPLE_TOML_STR, lang='en')
     assert loom1 == loom
 
     # Test French language selection
-    loom_fr = wordloom.load(SAMPLE_TOML_STR, lang='fr')
+    loom_fr = wordloom.loads(SAMPLE_TOML_STR, lang='fr')
     assert 'goodbye_translated' in loom_fr.keys()
     assert 'translate_request' in loom_fr.keys()
     assert 'hardcoded_food' in loom_fr.keys()
@@ -113,5 +114,40 @@ def test_language_item_rejects_non_str():
 
 def test_deprecated_keys_warn_as_deprecation():
     with pytest.warns(DeprecationWarning, match='"_"'):
-        loom = wordloom.load(b"lang = 'en'\n[old]\ntext = 'legacy'\n")
+        loom = wordloom.loads(b"lang = 'en'\n[old]\ntext = 'legacy'\n")
     assert loom['old'] == 'legacy'
+
+
+# --- load() vs loads() --------------------------------------------------------------------------
+
+LOOM_TEXT = "lang = 'en'\n[hello]\n_ = 'Hello'\n"
+
+
+@pytest.mark.parametrize('content', [LOOM_TEXT, LOOM_TEXT.encode('utf-8')])
+def test_loads_parses_str_and_bytes(content):
+    assert wordloom.loads(content)['hello'] == 'Hello'
+
+
+def test_loads_never_reads_from_disk(tmp_path, monkeypatch):
+    # A string naming an existing loom file is TOML content to loads(), not a path
+    (tmp_path / 'other.toml').write_text(LOOM_TEXT)
+    monkeypatch.chdir(tmp_path)
+    with pytest.raises(tomllib.TOMLDecodeError):  # parsed as TOML text, which 'other.toml' isn't
+        wordloom.loads('other.toml')
+
+
+def test_loads_rejects_file_objects(tmp_path):
+    (tmp_path / 'p.toml').write_text(LOOM_TEXT)
+    with open(tmp_path / 'p.toml', 'rb') as fp, pytest.raises(TypeError, match='load()'):
+        wordloom.loads(fp)
+
+
+def test_load_path_string_still_reads_file(tmp_path):
+    (tmp_path / 'p.toml').write_text(LOOM_TEXT)
+    assert wordloom.load(str(tmp_path / 'p.toml'))['hello'] == 'Hello'
+
+
+@pytest.mark.parametrize('content', [LOOM_TEXT, LOOM_TEXT.encode('utf-8')])
+def test_load_content_is_deprecated_but_works(content):
+    with pytest.warns(DeprecationWarning, match='use loads'):
+        assert wordloom.load(content)['hello'] == 'Hello'

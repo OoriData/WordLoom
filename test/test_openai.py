@@ -45,7 +45,7 @@ _m = ['num_sentences', 'text']
 @pytest.fixture
 def openai_loom():
     '''Load the OpenAI prompts loom'''
-    return wordloom.load(OPENAI_PROMPTS_TOML)
+    return wordloom.loads(OPENAI_PROMPTS_TOML)
 
 
 def test_load_openai_prompts(openai_loom):

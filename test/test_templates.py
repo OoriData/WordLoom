@@ -25,7 +25,7 @@ class Doc:
 
 
 def _loom(body: str, **kw):
-    return wordloom.load(("lang = 'en'\n" + body).encode('utf-8'), **kw)
+    return wordloom.loads(("lang = 'en'\n" + body).encode('utf-8'), **kw)
 
 
 # --- render() ---------------------------------------------------------------------------------

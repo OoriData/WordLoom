@@ -249,7 +249,7 @@ The `_m` key declares template markers (variables) that should be replaced at ru
 ```python
 import wordloom
 
-loom = wordloom.load(open('prompts.toml', 'rb'))
+loom = wordloom.load(Path('prompts.toml'))
 
 # Check what variables a prompt expects
 prompt = loom['translation_prompt']

@@ -86,25 +86,36 @@ Returns a new `language_item` with selective attribute overrides.
 
 ---
 
-## `load()` — reading a loom file
+## `load()` and `loads()` — reading a loom
 
 ```python
-wordloom.load(fp_or_str, lang='en', preserve_key=False, features=None, base_dir=None)
+wordloom.load(fp, lang='en', preserve_key=False, features=None, base_dir=None)   # a file
+wordloom.loads(s, lang='en', preserve_key=False, features=None, base_dir=None)   # TOML content
 ```
 
-Returns a `dict` mapping each TOML key (and its default-language text) to a
+Both return a `dict` mapping each TOML key (and its default-language text) to a
 `language_item`.  Only items whose `lang` (or the file-level default `lang`)
-matches the requested `lang` are included.
+matches the requested `lang` are included.  As with `tomllib` and `json`,
+`load()` is for files and `loads()` is for content in memory.
 
 ### Input forms
 
-| Type passed | Behaviour |
+| Call | Behaviour |
 |---|---|
-| `pathlib.Path` | Opened as a file; parent directory used as loom base |
-| `str` that resolves to an existing file | Opened as a file; parent directory used as loom base |
-| `str` with no matching file | Treated as raw TOML content |
-| `bytes` | Treated as raw TOML content |
-| File-like object from `open()` | Read directly; `.name` used to detect loom base |
+| `load(pathlib.Path)` | Read from disk; parent directory used as loom base |
+| `load(str)` naming an existing file | Read from disk; parent directory used as loom base |
+| `load(file_object)` | Read directly; `.name` used to detect loom base if it's a real path |
+| `loads(str)` or `loads(bytes)` | Parsed as TOML content; never touches the filesystem |
+| `load(str)` not naming a file, or `load(bytes)` | **Deprecated:** parsed as content, with `DeprecationWarning`. A future release will treat every `str` as a path |
+
+**Use `loads()` for strings you don't fully control.**  `load()` treats any
+string that names an existing file as a path, so content from an untrusted
+source could make it read a different file from disk:
+
+```python
+wordloom.load(user_supplied)    # reads /srv/app/other_prompts.toml if that's what the string says
+wordloom.loads(user_supplied)   # always parses the string itself as TOML
+```
 
 ### Parameters
 
@@ -209,11 +220,11 @@ For `dir:` and `glob:` scans:
 ### Requiring a base directory
 
 The extension needs to know where the loom file lives.  It is auto-detected
-when you pass a `Path`, a path string, or an `open()` handle.  When loading
-from raw bytes or an in-memory string, set `base_dir` explicitly:
+when you `load()` a `Path`, a path string, or an `open()` handle.  With
+`loads()`, set `base_dir` explicitly:
 
 ```python
-loom = wordloom.load(toml_bytes, features={'file-inclusion'}, base_dir='/path/to/loom-dir')
+loom = wordloom.loads(toml_bytes, features={'file-inclusion'}, base_dir='/path/to/loom-dir')
 ```
 
 Without a base directory, the feature raises `ValueError` at load time.

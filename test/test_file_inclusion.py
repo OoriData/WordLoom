@@ -161,7 +161,7 @@ def test_render_runtime_overrides_file_binding(tmp_path):
 
 
 def test_render_works_without_file_inclusion():
-    loom = wordloom.load(b"lang = 'en'\n[item]\n_ = 'Hello {name}'")
+    loom = wordloom.loads(b"lang = 'en'\n[item]\n_ = 'Hello {name}'")
     assert loom['item'].render(name='World') == 'Hello World'
 
 
@@ -221,14 +221,14 @@ def test_file_inclusion_glob_dotdot_raises(tmp_path):
 def test_file_inclusion_requires_base_dir_for_bytes_input():
     toml_bytes = b"lang = 'en'\n[item]\n_ = '{x}'\nx = 'file:x.txt'"
     with pytest.raises(ValueError, match='file-inclusion'):
-        wordloom.load(toml_bytes, features={'file-inclusion'})
+        wordloom.loads(toml_bytes, features={'file-inclusion'})
 
 
 def test_file_inclusion_explicit_base_dir(tmp_path):
     (tmp_path / 'data.txt').write_text('explicit base', encoding='utf-8')
     # Load from bytes but supply an explicit base_dir
     toml_bytes = b"lang = 'en'\n[item]\n_ = '{data}'\ndata = 'file:data.txt'"
-    loom = wordloom.load(toml_bytes, features={'file-inclusion'}, base_dir=tmp_path)
+    loom = wordloom.loads(toml_bytes, features={'file-inclusion'}, base_dir=tmp_path)
     assert loom['item'].file_bindings['data'] == 'explicit base'
 
 

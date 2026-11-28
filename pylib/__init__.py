@@ -6,4 +6,4 @@
 # ruff: noqa: F401,F403
 
 from .__about__ import __version__
-from .wordloom import load, language_item, LI
+from .wordloom import load, loads, language_item, LI

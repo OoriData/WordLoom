@@ -10,7 +10,6 @@ Word Loom is a TOML-based format for managing language text and templates
 for AI/LLM applications, with support for multiple languages and metadata.
 '''
 
-import io
 import re
 import string
 import tomllib
@@ -70,13 +69,13 @@ def _check_template(key, text: str, markers, legacy: bool) -> None:
                 f'Item {key!r}: placeholder(s) {", ".join(bad)} not allowed. Use plain names like {{name}}, '
                 "or load with features={'legacy-format'} (deprecated) to keep full str.format behavior")
         warnings.warn(f'Item {key!r}: placeholder(s) {", ".join(bad)} rely on legacy str.format behavior, '
-                      'which will be removed', DeprecationWarning, stacklevel=3)
+                      'which will be removed', DeprecationWarning, stacklevel=4)
         return
     if isinstance(markers, list):  # _m is documentation; flag drift between it and the text
         found = {name or other[1:-1] for _, name, other in parts if name or other}
         if set(markers) != found:
             warnings.warn(f'Item {key!r}: _m {sorted(markers)} does not match placeholders {sorted(found)}',
-                          stacklevel=3)
+                          stacklevel=4)
 
 
 def _feature_flags(features) -> set[str]:
@@ -214,27 +213,20 @@ text_item = language_item
 LI = language_item  # Alias for language_item
 
 
-# XXX Defaulting to en leaves a bit too imperialist a flavor, really
-def load(fp_or_str, lang='en', preserve_key=False, features=None, base_dir=None):
-    '''
-    Read a word loom and return the tables as top-level result mapping.
-
-    fp_or_str  - Path object or path string → opened as a file (base dir auto-detected);
-                 file-like object → read directly (.name used for base dir if present);
-                 bytes or a TOML content string → parsed in-memory (no base dir)
+_FEATURES_DOC = '''
     lang       - select only items whose language matches (default: 'en')
     preserve_key - if True, store the TOML key in each item's metadata as '_key'
     features   - optional features to enable: an iterable of names, e.g. ``{'file-inclusion'}``,
                  or a mapping of name → bool, e.g. ``{'file-inclusion': True}``
     base_dir   - explicit base directory for resolving relative paths used by extensions;
-                 overrides the auto-detected value from the file path
+                 overrides any value auto-detected from a file path
 
     Supported features
     ------------------
     ``'file-inclusion'``
         Metadata values with a ``file:``, ``dir:``, or ``glob:`` prefix are resolved
         to their text contents and exposed as ``language_item.file_bindings``.
-        Requires a resolvable base directory (pass a Path/path-string, an open() handle,
+        Requires a resolvable base directory (load() from a Path/path-string or open() handle,
         or set ``base_dir`` explicitly).
     ``'legacy-format'`` (deprecated)
         Allow placeholders beyond plain ``{name}`` (``{a.b}``, ``{a[0]}``, ``{a!r}``, ``{a:>9}``)
@@ -246,6 +238,19 @@ def load(fp_or_str, lang='en', preserve_key=False, features=None, base_dir=None)
     than a plain name or a URL marker raises ``ValueError`` (unless ``'legacy-format'``), and
     a mismatch between ``_m`` and the placeholders found warns. Items without ``_m`` are only
     checked if rendered, so plain text with literal braces (e.g. JSON examples) loads as before.
+'''
+
+
+# XXX Defaulting to en leaves a bit too imperialist a flavor, really
+def load(fp, lang='en', preserve_key=False, features=None, base_dir=None):
+    '''
+    Read a word loom file and return its items as a mapping (by key and by default-language text).
+
+    fp         - pathlib.Path or path string → read from disk (base dir auto-detected), or
+                 a binary file-like object → read directly (.name used for base dir if it's a real path).
+                 To parse TOML content held in memory, use loads().
+                 Deprecated: a str that isn't an existing file, or bytes, is parsed as TOML content
+                 with a DeprecationWarning. A future release will treat every str as a path.
 
     Example:
     >>> import wordloom
@@ -254,29 +259,60 @@ def load(fp_or_str, lang='en', preserve_key=False, features=None, base_dir=None)
     >>> prompt = loom['my_prompt']
     >>> formatted = prompt.render(extra_var='value')
     '''
-    # --- resolve base directory and normalise fp_or_str to a readable object ---
-    _detected_base: Path | None = None
+    detected_base: Path | None = None
+    match fp:
+        case Path():
+            detected_base = fp.parent.resolve()
+            data = fp.read_bytes()  # read & close now; no handle left open
+        case str() if Path(fp).is_file():
+            detected_base = Path(fp).parent.resolve()
+            data = Path(fp).read_bytes()
+        case str() | bytes():
+            # Ambiguous: a str that merely names a file would be read from disk. Steer callers to loads()
+            what = 'a str that is not an existing file' if isinstance(fp, str) else 'bytes'
+            warnings.warn(f'Passing {what} to load() is deprecated; use loads() to parse TOML content',
+                          DeprecationWarning, stacklevel=2)
+            return loads(fp, lang=lang, preserve_key=preserve_key, features=features, base_dir=base_dir)
+        case _:
+            if isinstance(name := getattr(fp, 'name', None), str) and not name.startswith('<'):
+                # Real file handle (not e.g. an fd-opened file with int name, or '<stdin>')
+                detected_base = Path(name).parent.resolve()
+            data = fp.read()
+    if base_dir is not None:
+        detected_base = Path(base_dir).resolve()
+    return _build(tomllib.loads(_decode(data)), lang, preserve_key, features, detected_base)
 
-    if isinstance(fp_or_str, Path):
-        _detected_base = fp_or_str.parent.resolve()
-        fp_or_str = io.BytesIO(fp_or_str.read_bytes())  # read & close now; no handle left open
-    elif isinstance(fp_or_str, str):
-        candidate = Path(fp_or_str)
-        if candidate.is_file():
-            # string looks like a file path and the file exists — read it
-            _detected_base = candidate.parent.resolve()
-            fp_or_str = io.BytesIO(candidate.read_bytes())
-        else:
-            fp_or_str = io.BytesIO(fp_or_str.encode('utf-8'))
-    elif isinstance(fp_or_str, bytes):
-        fp_or_str = io.BytesIO(fp_or_str)
-    elif isinstance(name := getattr(fp_or_str, 'name', None), str) and not name.startswith('<'):
-        # Real file handle (not e.g. an fd-opened file with int name, or '<stdin>')
-        _detected_base = Path(name).parent.resolve()
 
-    loom_base: Path | None = Path(base_dir).resolve() if base_dir is not None else _detected_base
+def loads(s, lang='en', preserve_key=False, features=None, base_dir=None):
+    '''
+    Parse a word loom from TOML content (str, or UTF-8 bytes) and return its items as a mapping.
 
-    # --- feature flags ---
+    Never reads s from the filesystem, so it's safe for strings from untrusted sources.
+    The file-inclusion feature needs base_dir, since there's no file to take it from.
+
+    Example:
+    >>> import wordloom
+    >>> loom = wordloom.loads("lang = 'en'\\n[hi]\\n_ = 'Hello {name}'\\n_m = ['name']\\n")
+    >>> loom['hi'].render(name='World')
+    'Hello World'
+    '''
+    if not isinstance(s, (str, bytes)):
+        raise TypeError(f'loads() takes str or bytes TOML content, not {type(s).__name__}; use load() for files')
+    loom_base = Path(base_dir).resolve() if base_dir is not None else None
+    return _build(tomllib.loads(_decode(s)), lang, preserve_key, features, loom_base)
+
+
+# Shared parameter docs, kept in one place
+load.__doc__ += _FEATURES_DOC
+loads.__doc__ += _FEATURES_DOC
+
+
+def _decode(data) -> str:
+    return data.decode('utf-8') if isinstance(data, bytes) else data
+
+
+def _build(loom_raw: dict, lang, preserve_key, features, loom_base: Path | None) -> dict:
+    '''Turn parsed TOML into the item mapping. Shared by load() and loads().'''
     flags = _feature_flags(features)
     file_inclusion = 'file-inclusion' in flags
     legacy = 'legacy-format' in flags
@@ -284,15 +320,13 @@ def load(fp_or_str, lang='en', preserve_key=False, features=None, base_dir=None)
     if file_inclusion and loom_base is None:
         raise ValueError(
             "The 'file-inclusion' feature requires a resolvable loom base directory. "
-            'Pass a Path object, a path string pointing to an existing file, '
-            'an open() file handle, or set base_dir= explicitly.'
+            'Use load() with a Path, an existing file path string, or an open() file handle, '
+            'or set base_dir= explicitly.'
         )
 
     if file_inclusion:
         from wordloom.ext.file_includes import resolve_file_bindings  # noqa: PLC0415
 
-    # Load TOML
-    loom_raw = tomllib.load(fp_or_str)
     # Select text by language
     # FIXME: Only top level, for now. Presumably we'll want to support scoping
     texts = {}
@@ -302,14 +336,14 @@ def load(fp_or_str, lang='en', preserve_key=False, features=None, base_dir=None)
             # Skip top-level items
             continue
         if 'text' in v:
-            warnings.warn('Deprecated attribute "text". Use "_" instead', DeprecationWarning, stacklevel=2)
+            warnings.warn('Deprecated attribute "text". Use "_" instead', DeprecationWarning, stacklevel=3)
             text = v['text']
         else:
             text = v.get('_')
         if text is None:  # Skip items without text
             continue
         if 'markers' in v:
-            warnings.warn('Deprecated attribute "markers". Use "_m" instead', DeprecationWarning, stacklevel=2)
+            warnings.warn('Deprecated attribute "markers". Use "_m" instead', DeprecationWarning, stacklevel=3)
             markers = v['markers']
         else:
             markers = v.get('_m')
@@ -324,11 +358,11 @@ def load(fp_or_str, lang='en', preserve_key=False, features=None, base_dir=None)
             item = language_item(text, lang, altlang=altlang, meta=meta, markers=markers, file_bindings=fb,
                                  legacy_format=legacy)
             if k in texts:
-                warnings.warn(f'Key {k} duplicates an existing item, which will be overwritten', stacklevel=2)
+                warnings.warn(f'Key {k} duplicates an existing item, which will be overwritten', stacklevel=3)
             texts[k] = item
             # Also index by literal text (same object; the two entries already shared meta/altlang dicts)
             if text in texts:
                 warnings.warn(f'Item default language text {text[:20]!r} duplicates an existing item, '
-                              'which will be overwritten', stacklevel=2)
+                              'which will be overwritten', stacklevel=3)
             texts[text] = item
     return texts
