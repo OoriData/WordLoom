@@ -7,7 +7,7 @@ For interim changes not yet earmarked for a particular release, can use this hea
 ## [Unreleased]
 -->
 
-## [0.11.0] - 20261128: Bump Python version floor to 3.14, plus assorted fixes. Safe template rendering: restrict placeholders, and return a `string.templatelib.Template`.
+## [0.11.0] - 20261128: Bump Python version floor to 3.14, plus assorted fixes. Safe template rendering: restrict placeholders, and return a `string.templatelib.Template`. New, unambiguous `wordloom.loads()`.
 
 ### Added
 
