@@ -1,8 +1,12 @@
 # Changelog
+<!--
+Notable changes to Onya are recorded here. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Notable changes to  Format based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+For interim changes not yet earmarked for a particular release, can use this header at the top:
+## [Unreleased]
+-->
 
-## [0.10.2] - 20261123
+## [0.10.2] - 20261124: Bump Python version floor to 3.14, plus assorted fixes.
 
 ### Changed
 
@@ -19,6 +23,8 @@ Notable changes to  Format based on [Keep a Changelog](https://keepachangelog.co
 
 - Explicit `file:` inclusions over the 2 MB cap now raise `ValueError`, as documented (previously read in full)
 - Windows-style absolute paths in `file:`/`dir:`/`glob:` values are rejected up front
+- `language_item` and `clone()` docstring examples now show the actual output
+- Removed the `License ::` classifier, which conflicts with the SPDX `license` field (PEP 639)
 
 - `wordloom.load` no longer leaves the file open when given a `Path` or path string (raised a `ResourceWarning` per loom file under Python 3.14)
 

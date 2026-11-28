@@ -25,7 +25,7 @@ class language_item(str):
     >>> from wordloom import language_item as LI
     >>> t = LI('spam', deflang='en')
     >>> t
-    'spam'
+    T('spam')
     >>> t.lang
     'en'
     >>> t = LI('spam', deflang='en', altlang={'fr': 'jambon'})
@@ -81,13 +81,13 @@ class language_item(str):
         >>> from wordloom import language_item as LI
         >>> t = LI('spam', deflang='en', meta={'tag': 'food'})
         >>> t, t.meta
-        'spam', {'tag': 'food'}
+        (T('spam'), {'tag': 'food'})
         >>> t_cloned = t.clone(meta={'tag': 'protein'})
         >>> t_cloned, t_cloned.meta
-        'spam', {'tag': 'protein'}
+        (T('spam'), {'tag': 'protein'})
         >>> t_cloned = t.clone('eggs')
         >>> t_cloned, t_cloned.meta
-        'spam', {'tag': 'food'}
+        (T('eggs'), {'tag': 'food'})
         '''
         value = str(self) if value is None else value
         deflang = self.lang if deflang is None else deflang
