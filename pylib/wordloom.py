@@ -11,10 +11,83 @@ for AI/LLM applications, with support for multiple languages and metadata.
 '''
 
 import io
+import re
+import string
 import tomllib
 import warnings
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from functools import lru_cache
 from pathlib import Path
+from string.templatelib import Interpolation, Template
+
+# --- placeholder parsing -------------------------------------------------------------------------
+# Only plain names are rendered: word chars plus '-' (TOML bare keys), not all digits (positional).
+# Anything else str.format would honor ({a.b}, {a[0]}, {a!r}, {a:>9}) is refused: those let a template
+# author read attributes/globals of passed-in objects, or force huge allocations via width specs.
+_PLAIN_NAME = re.compile(r'[\w-]+')
+# The spec also allows a full URL as a marker, e.g. {https://example.org/svc}. Such items load fine,
+# but render()/template() don't resolve URL markers.
+_URL_MARKER = re.compile(r'[A-Za-z][A-Za-z0-9+.-]*://\S+')
+_FORMATTER = string.Formatter()
+
+
+@lru_cache(maxsize=1024)
+def _parse(text: str) -> tuple[tuple[str, str | None, str | None], ...]:
+    '''
+    Split template text into (literal, name, other) triples using str.format's own parser.
+
+    name is a plain placeholder name; other is the source text of any other placeholder
+    (e.g. '{doc.text}', '{https://example.org}'); both None for a trailing literal.
+    Escaped braces ({{ and }}) come back as single literal braces.
+    Raises ValueError for malformed braces, e.g. a lone '}'.
+    '''
+    out = []
+    for literal, field, spec, conv in _FORMATTER.parse(text):
+        if field is None:
+            out.append((literal, None, None))
+        elif _PLAIN_NAME.fullmatch(field) and not field.isdigit() and not spec and conv is None:
+            out.append((literal, field, None))
+        else:
+            source = '{' + field + (f'!{conv}' if conv else '') + (f':{spec}' if spec else '') + '}'
+            out.append((literal, None, source))
+    return tuple(out)
+
+
+def _is_url_marker(source: str) -> bool:
+    return bool(_URL_MARKER.fullmatch(source[1:-1]))
+
+
+def _check_template(key, text: str, markers, legacy: bool) -> None:
+    '''Load-time checks for an item that declares _m (i.e. a template). Raises or warns.'''
+    try:
+        parts = _parse(text)
+    except ValueError as e:
+        raise ValueError(f'Item {key!r}: malformed template braces: {e}') from e
+    bad = [other for _, _, other in parts if other and not _is_url_marker(other)]
+    if bad:
+        if not legacy:
+            raise ValueError(
+                f'Item {key!r}: placeholder(s) {", ".join(bad)} not allowed. Use plain names like {{name}}, '
+                "or load with features={'legacy-format'} (deprecated) to keep full str.format behavior")
+        warnings.warn(f'Item {key!r}: placeholder(s) {", ".join(bad)} rely on legacy str.format behavior, '
+                      'which will be removed', DeprecationWarning, stacklevel=3)
+        return
+    if isinstance(markers, list):  # _m is documentation; flag drift between it and the text
+        found = {name or other[1:-1] for _, name, other in parts if name or other}
+        if set(markers) != found:
+            warnings.warn(f'Item {key!r}: _m {sorted(markers)} does not match placeholders {sorted(found)}',
+                          stacklevel=3)
+
+
+def _feature_flags(features) -> set[str]:
+    '''Normalize features: a mapping of flag → bool, or any iterable of flag names.'''
+    if features is None:
+        return set()
+    if isinstance(features, Mapping):
+        return {k for k, v in features.items() if v}
+    if isinstance(features, Iterable) and not isinstance(features, str):
+        return set(features)
+    raise TypeError(f'features must be a mapping or an iterable of names, not {type(features).__name__}')
 
 
 class language_item(str):
@@ -33,7 +106,8 @@ class language_item(str):
     'jambon'
     '''
 
-    def __new__(cls, value, deflang, altlang=None, meta=None, markers=None, file_bindings=None):
+    def __new__(cls, value, deflang, altlang=None, meta=None, markers=None, file_bindings=None,
+                legacy_format=False):
         '''
         Construct a new text item
 
@@ -43,6 +117,7 @@ class language_item(str):
         meta - dictionary of metadata
         markers - used to specify values that can be set, with the text value is treated as a template
         file_bindings - resolved file/dir/glob inclusions (populated by the file-inclusion feature)
+        legacy_format - if True, render() uses unrestricted str.format (deprecated; see render())
         '''
         if not isinstance(value, str):  # explicit check; asserts vanish under -O
             raise TypeError(f'language_item value must be str, not {type(value).__name__}')
@@ -52,6 +127,7 @@ class language_item(str):
         self.markers = markers or {}
         self.altlang = altlang or {}
         self.file_bindings = file_bindings or {}
+        self.legacy_format = legacy_format
         return self
 
     def __repr__(self):
@@ -60,21 +136,52 @@ class language_item(str):
     def in_lang(self, lang):
         return self.altlang.get(lang)
 
-    def render(self, **kwargs):
+    def template(self, **kwargs) -> Template:
         '''
-        Format this template, merging file_bindings with any runtime kwargs.
+        Build a string.templatelib.Template (PEP 750) from this item, without rendering it.
+
+        Values come from file_bindings, overridden by kwargs. Each placeholder becomes an
+        Interpolation whose .expression is the placeholder name and whose .value is left
+        unconverted, so callers can escape or fence values before joining.
+
+        Only plain placeholders ({name}) are supported; anything else raises ValueError.
+        A missing value raises KeyError, as str.format does.
+
+        >>> from wordloom import language_item as LI
+        >>> tmpl = LI('Hello {name}!', deflang='en').template(name='World')
+        >>> tmpl.strings, [(i.expression, i.value) for i in tmpl.interpolations]
+        (('Hello ', '!'), [('name', 'World')])
+        '''
+        values = {**self.file_bindings, **kwargs}
+        parts: list[str | Interpolation] = []
+        for literal, name, other in _parse(str(self)):
+            if other:
+                kind = 'URL markers are not resolved' if _is_url_marker(other) else 'only plain {name} is allowed'
+                raise ValueError(f'Unsupported placeholder {other} ({kind})')
+            parts.append(literal)
+            if name is not None:
+                parts.append(Interpolation(values[name], name))
+        return Template(*parts)
+
+    def render(self, **kwargs) -> str:
+        '''
+        Fill in this template, merging file_bindings with any runtime kwargs.
 
         file_bindings values are the base; kwargs override them, so callers can
-        supply or override individual slots at runtime.
+        supply or override individual slots at runtime. Values are inserted as format(value, '').
+        Items flagged legacy_format use unrestricted str.format instead (deprecated).
 
         >>> from wordloom import language_item as LI
         >>> t = LI('Hello {name}', deflang='en')
         >>> t.render(name='World')
         'Hello World'
         '''
-        return str(self).format(**{**self.file_bindings, **kwargs})
+        if self.legacy_format:
+            return str(self).format(**{**self.file_bindings, **kwargs})
+        return ''.join(p if isinstance(p, str) else format(p.value, '') for p in self.template(**kwargs))
 
-    def clone(self, value=None, deflang=None, altlang=None, meta=None, markers=None, file_bindings=None):
+    def clone(self, value=None, deflang=None, altlang=None, meta=None, markers=None, file_bindings=None,
+              legacy_format=None):
         '''
         Clone the text item, with optional overrides
 
@@ -95,7 +202,9 @@ class language_item(str):
         meta = self.meta if meta is None else meta
         markers = self.markers if markers is None else markers
         file_bindings = self.file_bindings if file_bindings is None else file_bindings
-        return language_item(value, deflang, altlang=altlang, meta=meta, markers=markers, file_bindings=file_bindings)
+        legacy_format = self.legacy_format if legacy_format is None else legacy_format
+        return language_item(value, deflang, altlang=altlang, meta=meta, markers=markers, file_bindings=file_bindings,
+                             legacy_format=legacy_format)
 
 
 # Following 2 lines are deprecated
@@ -115,8 +224,8 @@ def load(fp_or_str, lang='en', preserve_key=False, features=None, base_dir=None)
                  bytes or a TOML content string → parsed in-memory (no base dir)
     lang       - select only items whose language matches (default: 'en')
     preserve_key - if True, store the TOML key in each item's metadata as '_key'
-    features   - set or dict of optional features to enable, e.g. ``{'file-inclusion'}``
-                 or ``{'file-inclusion': True}``
+    features   - optional features to enable: an iterable of names, e.g. ``{'file-inclusion'}``,
+                 or a mapping of name → bool, e.g. ``{'file-inclusion': True}``
     base_dir   - explicit base directory for resolving relative paths used by extensions;
                  overrides the auto-detected value from the file path
 
@@ -127,6 +236,16 @@ def load(fp_or_str, lang='en', preserve_key=False, features=None, base_dir=None)
         to their text contents and exposed as ``language_item.file_bindings``.
         Requires a resolvable base directory (pass a Path/path-string, an open() handle,
         or set ``base_dir`` explicitly).
+    ``'legacy-format'`` (deprecated)
+        Allow placeholders beyond plain ``{name}`` (``{a.b}``, ``{a[0]}``, ``{a!r}``, ``{a:>9}``)
+        in templates, and render with unrestricted ``str.format``. Emits ``DeprecationWarning``.
+
+    Template checks
+    ---------------
+    Items that declare ``_m`` are templates, and are checked at load: any placeholder other
+    than a plain name or a URL marker raises ``ValueError`` (unless ``'legacy-format'``), and
+    a mismatch between ``_m`` and the placeholders found warns. Items without ``_m`` are only
+    checked if rendered, so plain text with literal braces (e.g. JSON examples) loads as before.
 
     Example:
     >>> import wordloom
@@ -158,13 +277,9 @@ def load(fp_or_str, lang='en', preserve_key=False, features=None, base_dir=None)
     loom_base: Path | None = Path(base_dir).resolve() if base_dir is not None else _detected_base
 
     # --- feature flags ---
-    # Accept a mapping of flag → bool, or any iterable of flag names (set, frozenset, list, tuple)
-    if features is None:
-        file_inclusion = False
-    elif isinstance(features, Mapping):
-        file_inclusion = bool(features.get('file-inclusion', False))
-    else:
-        file_inclusion = 'file-inclusion' in set(features)
+    flags = _feature_flags(features)
+    file_inclusion = 'file-inclusion' in flags
+    legacy = 'legacy-format' in flags
 
     if file_inclusion and loom_base is None:
         raise ValueError(
@@ -203,8 +318,11 @@ def load(fp_or_str, lang='en', preserve_key=False, features=None, base_dir=None)
             meta = {kk: vv for kk, vv in v.items() if (not kk.startswith('_') and kk not in ('text', 'markers'))}
             if preserve_key:
                 meta['_key'] = k
+            if markers is not None:  # declared template: validate placeholders now
+                _check_template(k, text, markers, legacy)
             fb = resolve_file_bindings(v, loom_base) if file_inclusion else {}
-            item = language_item(text, lang, altlang=altlang, meta=meta, markers=markers, file_bindings=fb)
+            item = language_item(text, lang, altlang=altlang, meta=meta, markers=markers, file_bindings=fb,
+                                 legacy_format=legacy)
             if k in texts:
                 warnings.warn(f'Key {k} duplicates an existing item, which will be overwritten', stacklevel=2)
             texts[k] = item

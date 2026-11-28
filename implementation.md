@@ -20,23 +20,64 @@ Key attributes:
 | `meta` | `dict` | Raw metadata from the TOML table (non-reserved keys) |
 | `markers` | `list \| None` | Template variable names declared with `_m` |
 | `file_bindings` | `dict[str, str]` | Resolved file/dir/glob inclusions (empty when the feature is not active) |
+| `legacy_format` | `bool` | `True` only when loaded with the deprecated `legacy-format` feature |
 
 ### `in_lang(lang)`
 
 Returns the alternate-language text for `lang`, or `None` if not present.
 
+### Placeholders
+
+`render()` and `template()` fill only **plain placeholders**: `{name}`, where the
+name is word characters and `-` (any TOML bare key works, e.g. `{code-snippet}`).
+Escaped braces `{{` / `}}` give literal `{` / `}`.
+
+Everything else `str.format` would accept is refused with `ValueError`:
+
+| Placeholder | Why it's refused |
+|---|---|
+| `{doc.text}`, `{doc.__init__.__globals__[API_KEY]}` | Attribute/index access reads data off passed-in objects, including module globals such as secrets |
+| `{name!r}` | Conversions call `repr()`/`ascii()` on the value |
+| `{x:>100000000}` | Format specs can force huge allocations (100 MB from 15 characters of template) |
+| `{}`, `{0}` | Positional fields; values are passed by name |
+| `{https://example.org/svc}` | URL markers are allowed by the spec, but not resolved by this library |
+
+Items that declare `_m` are treated as templates and **checked at `load()` time**,
+so a bad placeholder fails when the loom loads, naming the item. URL markers pass
+this check. If `_m` and the placeholders in the text differ, `load()` warns.
+
+Items **without** `_m` aren't checked at load, so plain text with literal braces
+(e.g. a JSON example in a system prompt used via `str(item)`) loads as before.
+They're checked only if you call `render()` or `template()`.
+
 ### `render(**kwargs)`
 
-Formats the template text by merging `file_bindings` with any runtime
-`kwargs` (runtime values win on collision), then calling `str.format`.
+Fills in the template, merging `file_bindings` with any runtime `kwargs`
+(runtime values win on collision). Each value is inserted as `format(value, '')`,
+which is what `str.format` does for a plain `{name}`, so output is unchanged for
+plain placeholders.
 
 ```python
 prompt.render(extra='value')
-# equivalent to: str(prompt).format(**{**prompt.file_bindings, **kwargs})
+# same result as: str(prompt).format(**{**prompt.file_bindings, **kwargs}) for plain placeholders
 ```
 
-When `file_bindings` is empty (feature disabled), this is a transparent
-wrapper around `str.format`.
+A missing value raises `KeyError`, as with `str.format`.
+
+### `template(**kwargs)`
+
+Returns a [`string.templatelib.Template`](https://docs.python.org/3/library/string.templatelib.html)
+(PEP 750) instead of a string. Each placeholder becomes an `Interpolation` whose
+`.expression` is the placeholder name and whose `.value` is the raw value,
+unconverted. This lets callers process values before joining, e.g. fencing
+untrusted or `file:`-included content:
+
+```python
+tmpl = loom['summarize'].template(doc=untrusted_text)
+prompt = ''.join(p if isinstance(p, str) else f'<doc>\n{p.value}\n</doc>' for p in tmpl)
+```
+
+`render()` is `template()` joined with `format(value, '')`.
 
 ### `clone(**overrides)`
 
@@ -71,8 +112,12 @@ matches the requested `lang` are included.
 
 `preserve_key` — if `True`, the TOML key name is stored in `meta['_key']`.
 
-`features` — a `set` or `dict` enabling optional extensions.  A set entry or
-a truthy dict value activates that feature.  Example:
+`features` — optional extensions to enable: any iterable of names (`set`,
+`frozenset`, `list`, …) or a mapping of name → bool, where a truthy value
+activates that feature.  Available: `file-inclusion` (below) and
+`legacy-format` (deprecated: allows any `str.format` placeholder in templates
+and renders with unrestricted `str.format`; emits `DeprecationWarning`).
+Example:
 
 ```python
 loom = wordloom.load(Path('prompts.toml'), features={'file-inclusion'})

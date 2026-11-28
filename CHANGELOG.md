@@ -1,12 +1,18 @@
 # Changelog
 <!--
-Notable changes to Onya are recorded here. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/). Project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+Notable changes to WordLoom (the reference Python implementation of Word Loom) are recorded here. Format based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/).
+Project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 For interim changes not yet earmarked for a particular release, can use this header at the top:
 ## [Unreleased]
 -->
 
-## [0.10.2] - 20261124: Bump Python version floor to 3.14, plus assorted fixes.
+## [0.11.0] - 20261128: Bump Python version floor to 3.14, plus assorted fixes. Safe template rendering: restrict placeholders, and return a `string.templatelib.Template`.
+
+### Added
+
+- `language_item.template(**kwargs)` returns a `string.templatelib.Template` (PEP 750), so callers can escape or fence values before joining (#3)
+- `legacy-format` feature (deprecated) to keep unrestricted `str.format` placeholders for one release (#3)
 
 ### Changed
 
@@ -18,6 +24,9 @@ For interim changes not yet earmarked for a particular release, can use this hea
 - A file handle whose `.name` isn't a real path (e.g. `<stdin>`, fd-opened files) no longer yields a bogus base directory
 - `load()` indexes each item under its key and its text with one shared `language_item` object instead of two copies
 - CI/publish workflows: least-privilege `permissions`, `persist-credentials: false`, and build split from the trusted-publishing job
+- **`render()` fills only plain `{name}` placeholders.** Attribute/index access (`{a.b}`, `{a[0]}`), conversions (`{a!r}`), format specs (`{a:>9}`) and positional fields now raise `ValueError`. Use `features={'legacy-format'}` to keep the old behavior for now (#3)
+- Items declaring `_m` are checked at `load()` time: a disallowed placeholder or malformed braces raise `ValueError` naming the item, and an `_m` list that doesn't match the placeholders warns (#3)
+- `load(features=...)` raises `TypeError` for a bare string or other non-collection
 
 ### Fixed
 
@@ -27,6 +36,10 @@ For interim changes not yet earmarked for a particular release, can use this hea
 - Removed the `License ::` classifier, which conflicts with the SPDX `license` field (PEP 639)
 
 - `wordloom.load` no longer leaves the file open when given a `Path` or path string (raised a `ResourceWarning` per loom file under Python 3.14)
+
+### Security
+
+- Templates can no longer read attributes or module globals of objects passed to `render()` (e.g. `{doc.__init__.__globals__[API_KEY]}`), or force huge allocations with format-spec widths (#3)
 
 ## [0.10.1] - 20260514
 

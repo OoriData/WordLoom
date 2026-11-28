@@ -87,6 +87,8 @@ Or without uv:
 pip install wordloom
 ```
 
+Usage note: The format convention is "Word Loom", whereas the Python module is styled "WordLoom" and imported as `wordloom`.
+
 # Documentation
 
 See [wordloom_spec.md](wordloom_spec.md) for the complete specification, including:
